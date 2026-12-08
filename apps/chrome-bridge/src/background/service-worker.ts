@@ -27,6 +27,12 @@ declare const chrome: {
       addListener: (cb: (tabId: number, info: { status?: string }) => void) => void;
       removeListener: (cb: (tabId: number, info: { status?: string }) => void) => void;
     };
+    onCreated: {
+      addListener: (cb: (tab: { id?: number; openerTabId?: number; url?: string }) => void) => void;
+    };
+    onRemoved: {
+      addListener: (cb: (tabId: number) => void) => void;
+    };
   };
   runtime: {
     onInstalled: { addListener: (cb: () => void) => void };
@@ -35,13 +41,57 @@ declare const chrome: {
       addListener: (
         cb: (
           req: { type: string; [key: string]: unknown },
-          sender: unknown,
+          sender: { tab?: { id?: number; url?: string } },
           sendResponse: (res: unknown) => void,
         ) => boolean | void,
       ) => void;
     };
   };
 };
+
+interface TabDraftRecord {
+  jobId?: string;
+  urlId?: string;
+  companyName?: string;
+  jobTitle?: string;
+  sourceUrl: string;
+  icebreaker: string;
+  savedAt: number;
+}
+
+const tabDraftMap = new Map<number, TabDraftRecord>();
+
+async function saveTabDraft(tabId: number, draft: TabDraftRecord): Promise<void> {
+  tabDraftMap.set(tabId, draft);
+  const res = await chrome.storage.local.get(['jobCopilotTabDrafts']).catch(() => ({}) as Record<string, unknown>);
+  const stored = { ...((res.jobCopilotTabDrafts || {}) as Record<string, TabDraftRecord>) };
+  stored[String(tabId)] = draft;
+  await chrome.storage.local.set({ jobCopilotTabDrafts: stored }).catch(() => undefined);
+}
+
+async function getTabDraft(tabId?: number): Promise<TabDraftRecord | null> {
+  if (typeof tabId === 'number') {
+    const mem = tabDraftMap.get(tabId);
+    if (mem) return mem;
+    const res = await chrome.storage.local.get(['jobCopilotTabDrafts']).catch(() => ({}) as Record<string, unknown>);
+    const stored = (res.jobCopilotTabDrafts || {}) as Record<string, TabDraftRecord>;
+    if (stored[String(tabId)]) {
+      tabDraftMap.set(tabId, stored[String(tabId)]);
+      return stored[String(tabId)];
+    }
+  }
+  return null;
+}
+
+async function removeTabDraft(tabId: number): Promise<void> {
+  tabDraftMap.delete(tabId);
+  const res = await chrome.storage.local.get(['jobCopilotTabDrafts']).catch(() => ({}) as Record<string, unknown>);
+  const stored = { ...((res.jobCopilotTabDrafts || {}) as Record<string, TabDraftRecord>) };
+  if (stored[String(tabId)]) {
+    delete stored[String(tabId)];
+    await chrome.storage.local.set({ jobCopilotTabDrafts: stored }).catch(() => undefined);
+  }
+}
 
 let ws: WebSocket | null = null;
 let connected = false;
@@ -306,18 +356,83 @@ async function connectBridge(): Promise<boolean> {
             msg.type === 'PREPARE_DRAFT' &&
             Array.isArray(msg.payload?.drafts)
           ) {
-            const drafts = msg.payload.drafts as Array<{ sourceUrl: string; icebreaker: string }>;
-            for (const draft of drafts) {
-              const tab = await chrome.tabs.create({ url: draft.sourceUrl, active: true });
-              if (tab.id) {
-                setTimeout(() => {
-                  void chrome.tabs.sendMessage(tab.id!, {
-                    type: 'FILL_DRAFT',
-                    icebreaker: draft.icebreaker,
-                  });
-                }, 1800);
+            interface IncomingDraft {
+              jobId?: string;
+              platform?: string;
+              companyName?: string;
+              jobTitle?: string;
+              sourceUrl: string;
+              icebreaker: string;
+            }
+            const drafts = msg.payload.drafts as IncomingDraft[];
+            const existingStorage = await chrome.storage.local
+              .get(['jobCopilotPendingDrafts'])
+              .catch(() => ({}) as Record<string, unknown>);
+            const prevState = (existingStorage.jobCopilotPendingDrafts || {}) as {
+              byUrlId?: Record<string, Record<string, unknown>>;
+              activeChatDraft?: Record<string, unknown>;
+            };
+            const byUrlId: Record<string, Record<string, unknown>> = {
+              ...(prevState.byUrlId || {}),
+            };
+            const now = Date.now();
+            for (const d of drafts) {
+              const idMatch = d.sourceUrl?.match(/job_detail\/([A-Za-z0-9_-]+)/);
+              const urlId = idMatch?.[1] || d.jobId || '';
+              if (!urlId) continue;
+              byUrlId[urlId] = {
+                jobId: d.jobId || urlId,
+                urlId,
+                companyName: d.companyName || '',
+                jobTitle: d.jobTitle || '',
+                sourceUrl: d.sourceUrl,
+                icebreaker: d.icebreaker,
+                savedAt: now,
+              };
+            }
+            const keys = Object.keys(byUrlId);
+            if (keys.length > 60) {
+              for (const k of keys.slice(0, keys.length - 60)) {
+                delete byUrlId[k];
               }
             }
+            const firstKey = Object.keys(byUrlId)[Object.keys(byUrlId).length - drafts.length] || keys[keys.length - 1];
+            const activeChatDraft = prevState.activeChatDraft || (firstKey ? byUrlId[firstKey] : undefined);
+            await chrome.storage.local.set({
+              jobCopilotPendingDrafts: { byUrlId, activeChatDraft },
+            });
+
+            void (async () => {
+              for (let idx = 0; idx < drafts.length; idx += 1) {
+                const draft = drafts[idx];
+                const idMatch = draft.sourceUrl?.match(/job_detail\/([A-Za-z0-9_-]+)/);
+                const record: TabDraftRecord = {
+                  jobId: draft.jobId || idMatch?.[1] || '',
+                  urlId: idMatch?.[1] || draft.jobId || '',
+                  companyName: draft.companyName || '',
+                  jobTitle: draft.jobTitle || '',
+                  sourceUrl: draft.sourceUrl,
+                  icebreaker: draft.icebreaker,
+                  savedAt: now,
+                };
+                const tab = await chrome.tabs.create({ url: draft.sourceUrl, active: idx === 0 });
+                if (tab.id) {
+                  await saveTabDraft(tab.id, record);
+                  await waitForTabReady(tab.id, 1200);
+                  await sendMessageWithAutoInject(tab.id, {
+                    type: 'ENTER_CHAT_AND_FILL_DRAFT',
+                    icebreaker: draft.icebreaker,
+                    companyName: draft.companyName || '',
+                    jobTitle: draft.jobTitle || '',
+                    sourceUrl: draft.sourceUrl,
+                    jobId: draft.jobId || '',
+                  });
+                }
+                if (idx < drafts.length - 1) {
+                  await new Promise((r) => setTimeout(r, 2200));
+                }
+              }
+            })();
           }
         } catch {
           // 忽略无效消息
@@ -358,7 +473,48 @@ chrome.runtime.onStartup.addListener(() => {
 ensureKeepaliveAlarm();
 void connectBridge();
 
-chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
+chrome.tabs.onCreated.addListener((tab) => {
+  if (typeof tab.id === 'number' && typeof tab.openerTabId === 'number') {
+    const newTabId = tab.id;
+    void getTabDraft(tab.openerTabId).then((openerDraft) => {
+      if (openerDraft) {
+        return saveTabDraft(newTabId, openerDraft);
+      }
+      return undefined;
+    });
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void removeTabDraft(tabId);
+});
+
+chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
+  if (req.type === 'GET_TAB_DRAFT') {
+    const tabId = sender?.tab?.id;
+    const pageUrl = typeof req.url === 'string' ? req.url : sender?.tab?.url || '';
+    void (async () => {
+      let draft = await getTabDraft(tabId);
+      if (!draft) {
+        const res = await chrome.storage.local
+          .get(['jobCopilotPendingDrafts'])
+          .catch(() => ({}) as Record<string, unknown>);
+        const pending = (res.jobCopilotPendingDrafts || {}) as {
+          byUrlId?: Record<string, TabDraftRecord>;
+          activeChatDraft?: TabDraftRecord;
+        };
+        const m = pageUrl.match(/job_detail\/([A-Za-z0-9_-]+)/);
+        const urlId = m?.[1];
+        if (urlId && pending.byUrlId?.[urlId]) {
+          draft = pending.byUrlId[urlId];
+        } else if (pending.activeChatDraft) {
+          draft = pending.activeChatDraft;
+        }
+      }
+      sendResponse({ ok: Boolean(draft), draft: draft || null });
+    })();
+    return true;
+  }
   if (req.type === 'GET_STATUS') {
     void connectBridge().then((ok) => sendResponse({ connected: ok }));
     return true;

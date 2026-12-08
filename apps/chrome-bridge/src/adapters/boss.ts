@@ -191,6 +191,134 @@ export class BossZhipinAdapter implements SiteAdapter {
     return null;
   }
 
+  private findBossChatInputInDoc(doc: Document): HTMLTextAreaElement | HTMLElement | null {
+    const selectors = [
+      'textarea[placeholder*="请简短描述"]',
+      'textarea[placeholder*="描述"]',
+      '.greet-boss-dialog textarea',
+      '.dialog-wrap textarea',
+      '.boss-dialog textarea',
+      '.boss-popup textarea',
+      '.dialog-wrap [contenteditable="true"]',
+      '#boss-chat-editor-input',
+      '#chat-input',
+      '.chat-input[contenteditable="true"]',
+      '.chat-input',
+      '.chat-editor [contenteditable="true"]',
+      '.message-controls [contenteditable="true"]',
+      '.chat-conversation [contenteditable="true"]',
+      'div[contenteditable="true"][id*="chat"]',
+      'textarea.input-area',
+      '.message-controls textarea',
+      '.chat-op textarea',
+    ];
+    for (const sel of selectors) {
+      const nodes = Array.from(doc.querySelectorAll<HTMLElement>(sel));
+      for (const el of nodes) {
+        if (el.closest('#job-copilot-draft-overlay')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width >= 40 && rect.height >= 18) {
+          return el;
+        }
+      }
+    }
+
+    const candidates = Array.from(
+      doc.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea'),
+    ).filter((el) => {
+      if (el.closest('#job-copilot-draft-overlay')) return false;
+      const style = doc.defaultView?.getComputedStyle(el);
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width >= 160 && rect.height >= 24;
+    });
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+      return candidates[0];
+    }
+
+    const iframes = Array.from(doc.querySelectorAll('iframe'));
+    for (const frame of iframes) {
+      try {
+        if (frame.contentDocument) {
+          const hit = this.findBossChatInputInDoc(frame.contentDocument);
+          if (hit) return hit;
+        }
+      } catch {
+        // 忽略跨域 iframe
+      }
+    }
+    return null;
+  }
+
+  private fillEditorElement(
+    doc: Document,
+    input: HTMLTextAreaElement | HTMLElement,
+    icebreaker: string,
+  ): boolean {
+    input.focus();
+    if (input instanceof HTMLTextAreaElement || 'value' in input) {
+      const ta = input as HTMLTextAreaElement;
+      const protoSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (protoSetter) {
+        protoSetter.call(ta, icebreaker);
+      } else {
+        ta.value = icebreaker;
+      }
+    } else {
+      try {
+        const sel = doc.getSelection?.();
+        if (sel) {
+          const range = doc.createRange();
+          range.selectNodeContents(input);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } catch {
+        // 忽略选区失败
+      }
+      let inserted = false;
+      try {
+        inserted = Boolean(doc.execCommand?.('insertText', false, icebreaker));
+      } catch {
+        inserted = false;
+      }
+      if (!inserted || (input.textContent || '').trim() !== icebreaker.trim()) {
+        input.textContent = icebreaker;
+        try {
+          const sel = doc.getSelection?.();
+          if (sel) {
+            const range = doc.createRange();
+            range.selectNodeContents(input);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch {
+          // 忽略光标移动失败
+        }
+      }
+    }
+
+    try {
+      input.dispatchEvent(new Event('compositionend', { bubbles: true }));
+      input.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          inputType: 'insertText',
+          data: icebreaker,
+        }),
+      );
+    } catch {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
+
+    const current = ('value' in input ? (input as HTMLTextAreaElement).value : input.textContent) || '';
+    return current.trim().length > 0;
+  }
+
   async prepareGreetingDraft(doc: Document, icebreaker: string): Promise<DraftFillResult> {
     let copied = false;
     try {
@@ -200,19 +328,10 @@ export class BossZhipinAdapter implements SiteAdapter {
       copied = false;
     }
 
-    const input = doc.querySelector<HTMLTextAreaElement | HTMLDivElement>(
-      '.chat-input, textarea.input-area, [contenteditable="true"].chat-input',
-    );
+    const input = this.findBossChatInputInDoc(doc);
     let filled = false;
     if (input) {
-      if ('value' in input) {
-        input.value = icebreaker;
-      } else {
-        input.textContent = icebreaker;
-      }
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.focus();
-      filled = true;
+      filled = this.fillEditorElement(doc, input, icebreaker);
     }
 
     return {

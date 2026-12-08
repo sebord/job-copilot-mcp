@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -26,6 +26,7 @@ export class LocalStore {
   public readonly jobsPath: string;
   public readonly analysesPath: string;
   public readonly tokenPath: string;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(rootDir?: string) {
     this.rootDir = rootDir || process.env.JOB_COPILOT_HOME || join(homedir(), '.job-copilot');
@@ -37,6 +38,21 @@ export class LocalStore {
 
   private async ensureDir(): Promise<void> {
     await mkdir(this.rootDir, { recursive: true, mode: 0o700 });
+  }
+
+  private withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.writeChain.then(fn, fn);
+    this.writeChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`;
+    await writeFile(tmpPath, JSON.stringify(data, null, 2), { mode: 0o600 });
+    await rename(tmpPath, filePath);
   }
 
   private async readJsonSafe<T>(filePath: string, fallback: T): Promise<T> {
@@ -70,39 +86,43 @@ export class LocalStore {
   }
 
   async saveProfile(profile: UserProfile): Promise<UserProfile> {
-    await this.ensureDir();
-    const validated = UserProfileSchema.parse(profile);
-    await writeFile(this.profilePath, JSON.stringify(validated, null, 2), { mode: 0o600 });
-    return validated;
+    return this.withWriteLock(async () => {
+      await this.ensureDir();
+      const validated = UserProfileSchema.parse(profile);
+      await this.writeJsonAtomic(this.profilePath, validated);
+      return validated;
+    });
   }
 
   async upsertJobs(incoming: NormalizedJob[]): Promise<{ added: number; updated: number; total: number }> {
-    await this.ensureDir();
-    const existingList = await this.listJobs();
-    const map = new Map<string, NormalizedJob>();
-    for (const item of existingList) {
-      map.set(item.dedupKey, item);
-    }
-
-    let added = 0;
-    let updated = 0;
-    for (const raw of incoming) {
-      const parsed = NormalizedJobSchema.safeParse(raw);
-      if (!parsed.success) continue;
-      const job = parsed.data;
-      if (map.has(job.dedupKey)) {
-        updated += 1;
-      } else {
-        added += 1;
+    return this.withWriteLock(async () => {
+      await this.ensureDir();
+      const existingList = await this.listJobs();
+      const map = new Map<string, NormalizedJob>();
+      for (const item of existingList) {
+        map.set(item.dedupKey, item);
       }
-      map.set(job.dedupKey, job);
-    }
 
-    const merged = Array.from(map.values()).sort((a, b) =>
-      b.collectedAt.localeCompare(a.collectedAt),
-    );
-    await writeFile(this.jobsPath, JSON.stringify(merged, null, 2), { mode: 0o600 });
-    return { added, updated, total: merged.length };
+      let added = 0;
+      let updated = 0;
+      for (const raw of incoming) {
+        const parsed = NormalizedJobSchema.safeParse(raw);
+        if (!parsed.success) continue;
+        const job = parsed.data;
+        if (map.has(job.dedupKey)) {
+          updated += 1;
+        } else {
+          added += 1;
+        }
+        map.set(job.dedupKey, job);
+      }
+
+      const merged = Array.from(map.values()).sort((a, b) =>
+        b.collectedAt.localeCompare(a.collectedAt),
+      );
+      await this.writeJsonAtomic(this.jobsPath, merged);
+      return { added, updated, total: merged.length };
+    });
   }
 
   async listJobs(filter: ListJobsFilter = {}): Promise<NormalizedJob[]> {
@@ -128,9 +148,11 @@ export class LocalStore {
   }
 
   async saveAnalyses(results: JobAnalysisResult[]): Promise<void> {
-    await this.ensureDir();
-    const validated = results.map((r) => JobAnalysisResultSchema.parse(r));
-    await writeFile(this.analysesPath, JSON.stringify(validated, null, 2), { mode: 0o600 });
+    return this.withWriteLock(async () => {
+      await this.ensureDir();
+      const validated = results.map((r) => JobAnalysisResultSchema.parse(r));
+      await this.writeJsonAtomic(this.analysesPath, validated);
+    });
   }
 
   async listAnalyses(): Promise<JobAnalysisResult[]> {
