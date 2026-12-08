@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "job-copilot": {
+      "command": "node",
+      "args": [
+        "<替换为你的绝对路径>/job-copilot-mcp/apps/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "JOB_COPILOT_BRIDGE_PORT": "17890"
+      },
+      "disabled": false
+    }
+  }
+}

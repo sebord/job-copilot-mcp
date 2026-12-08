@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Job Copilot Bridge</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 12px;
+      width: 320px;
+      background: #f5f4f0;
+      color: #14161b;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e2dc;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .title { font-weight: 700; font-size: 14px; margin: 0 0 6px 0; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .ok { background: #dcfce7; color: #15803d; }
+    .warn { background: #fef3c7; color: #b45309; }
+    .off { background: #fee2e2; color: #b91c1c; }
+    label { display: block; font-size: 12px; color: #5d6472; margin: 6px 0 2px; }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border: 1px solid #d5d0c7;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    button {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #e5e2dc;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #14161b;
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    button.primary { background: #14161b; color: #ffffff; border-color: #14161b; }
+    .status { font-size: 12px; color: #5d6472; margin-top: 6px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <span class="title">Job Copilot Bridge</span>
+      <span id="connBadge" class="badge off">未连接</span>
+    </div>
+    <div class="row">
+      <span style="color:#5d6472;">当前识别站点</span>
+      <span id="siteName" style="font-weight:600;">检测中...</span>
+    </div>
+    <button id="btnCollect" class="primary">采集当前页岗位到本机 Agent</button>
+    <button id="btnProbeResume">尝试读取当前页在线简历</button>
+    <div id="actionMsg" class="status"></div>
+  </div>
+
+  <div class="card">
+    <div class="title">本地 MCP Bridge 连接设置</div>
+    <label for="inpPort">本地端口（默认 17890）</label>
+    <input id="inpPort" type="number" value="17890" />
+    <label for="inpToken">bridge-token（macOS: ~/.job-copilot/bridge-token ｜ Windows: %USERPROFILE%\.job-copilot\bridge-token）</label>
+    <input id="inpToken" type="password" placeholder="粘贴本地 bridge-token" />
+    <button id="btnSave">保存并重连</button>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

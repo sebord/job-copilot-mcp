@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-tsc/
+.env
+*.log
+.DS_Store
+adapters/agent-skill/configs/generated-local-mcp.json

@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Job Copilot Bridge (Boss直聘 & 智联招聘)",
+  "version": "0.1.0",
+  "description": "多平台只读采集与人机协同破冰草稿桥接插件，配合本地 MCP Server 为 Cursor / Claude Code / Antigravity 供数。",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "tabs",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "*://*.zhipin.com/*",
+    "*://*.zhaopin.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Job Copilot Bridge"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.zhipin.com/*",
+        "*://*.zhaopin.com/*"
+      ],
+      "js": ["net-tap.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.zhipin.com/*",
+        "*://*.zhaopin.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

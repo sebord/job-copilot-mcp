@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "job-copilot": {
+      "command": "node",
+      "args": [
+        "<YOUR_REPO_PATH>/apps/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "JOB_COPILOT_BRIDGE_PORT": "17890"
+      }
+    }
+  }
+}

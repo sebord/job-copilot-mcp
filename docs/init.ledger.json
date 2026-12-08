@@ -1,0 +1,119 @@
+{
+  "spec": "docs/architecture.md",
+  "code_roots": [
+    "packages/core/src",
+    "apps/mcp-server/src",
+    "apps/chrome-bridge/src"
+  ],
+  "ignore_dirs": [
+    "dist",
+    "node_modules"
+  ],
+  "items": [
+    {
+      "id": "R1",
+      "decision": "本地简历解析（.txt/.md/.pdf/.docx）+ PII 正则脱敏 + 意向地区配置落盘 profile.json",
+      "status": "todo",
+      "done": {
+        "exists": "有 parseResumeFile、sanitizeResumeText 和 LocalStore.saveProfile",
+        "wired": "MCP setup_profile 调用 parseResumeFile、sanitizeResumeText 与 saveProfile 完成脱敏落盘",
+        "effect": "输入含真实格式手机号、邮箱、18位身份证、微信号及姓名的简历，经处理后 profile.json 落盘且脱敏文本不含任何原始敏感信息，totalRedacted >= 4"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "sanitizeResumeText" },
+        { "kind": "symbol_has_caller", "symbol": "parseResumeFile" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R1", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R2",
+      "decision": "6 维度结构化 JSON Prompt + Zod/JSON Schema + 确定性 Map-Reduce Top-30 排榜",
+      "status": "todo",
+      "done": {
+        "exists": "有 JOB_ANALYST_SYSTEM_PROMPT、JobAnalysisResultSchema、exportJobAnalysisJsonSchema 与 rankTopJobs",
+        "wired": "MCP save_host_analysis_and_rank 与 analyzeJobsMapReduce 均调用 rankTopJobs 做校验排榜",
+        "effect": "喂入 35 条混合 Boss+智联分析数据及 1 条缺失字段反例时，反例被 Zod 拦截，合法记录按 match_score 降序稳定截断为 30 条且均含 one_liner 与 extra_growth"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "rankTopJobs" },
+        { "kind": "symbol_has_caller", "symbol": "exportJobAnalysisJsonSchema" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R2", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R3",
+      "decision": "多平台 SPI SiteAdapter 架构（BossZhipinAdapter + ZhaopinAdapter）与 MV3 扩展构建",
+      "status": "todo",
+      "done": {
+        "exists": "有 SiteAdapter 接口、BossZhipinAdapter、ZhaopinAdapter 与 SiteAdapterRegistry",
+        "wired": "content-script 通过 findAdapterByUrl 路由到对应站点适配器，并用 makeJobDedupKey 去重",
+        "effect": "SiteAdapterRegistry 对 zhipin.com 与 zhaopin.com 分别精准命中对应适配器，dist 下 MV3 产物齐全，且两平台同 ID 岗位 dedupKey 不同不互覆盖"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "findAdapterByUrl" },
+        { "kind": "symbol_has_caller", "symbol": "makeJobDedupKey" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R3", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R4",
+      "decision": "认证本地 WebSocket Bridge（仅监听 127.0.0.1 + 随机 Token + Origin 防劫持）",
+      "status": "todo",
+      "done": {
+        "exists": "有 LocalWsBridge 与 getOrCreateBridgeToken",
+        "wired": "LocalWsBridge 握手校验 Token 与 Origin，收到 PUSH_JOBS 后调用 store.upsertJobs 落盘 jobs.json",
+        "effect": "无 Token 或恶意 https Origin 连接被拒绝，持合法 Token 推送 Boss 与智联岗位后可从磁盘 jobs.json 读出双平台去重记录"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "getOrCreateBridgeToken" },
+        { "kind": "symbol_has_caller", "symbol": "upsertJobs" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R4", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R5",
+      "decision": "MCP Server Stdio 闭环（7 个 Tool，含 Host-LLM 与自带 Key 双模式）+ 人机协同草稿准备",
+      "status": "todo",
+      "done": {
+        "exists": "有 createJobCopilotMcpServer 与 7 个注册 Tool",
+        "wired": "index.ts 启动 LocalWsBridge 与 StdioServerTransport，prepare_apply_drafts 调用 bridge.sendPrepareDrafts",
+        "effect": "通过 Stdio MCP Client 真实拉起 dist/index.js 依次跑通建档、查池、host_llm 返回、落盘排榜与草稿下发，WS 桥收到带 icebreaker 的 PREPARE_DRAFT 且代码库不存在 autoClickSend"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "createJobCopilotMcpServer" },
+        { "kind": "symbol_has_caller", "symbol": "sendPrepareDrafts" },
+        { "kind": "absent", "pattern": "autoClickSend", "why": "严禁自动点击发送打招呼以防封号" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R5", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R6",
+      "decision": "跨本地 Agent Skill 与接入配置模板（Cursor / Claude Code / Antigravity）",
+      "status": "todo",
+      "done": {
+        "exists": "有 adapters/agent-skill/SKILL.md 与三份配置 JSON",
+        "wired": "SKILL.md 与配置模板中的 MCP Tool 名称与 apps/mcp-server/src/server.ts 注册名一致",
+        "effect": "三份 JSON 配置合法可解析且均指向 apps/mcp-server/dist/index.js，SKILL.md 包含全部 4 步编排流程"
+      },
+      "checks": [
+        { "kind": "string_referenced", "text": "analyze_and_rank_jobs" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R6", "expect_exit": 0 }
+      ]
+    },
+    {
+      "id": "R7",
+      "decision": "Chrome MV3 心跳保活（PING/PONG + alarms 自愈重连）与 Agent 双向 RPC 自动拉简历/采集岗位",
+      "status": "todo",
+      "done": {
+        "exists": "有 manifest alarms 权限、service-worker 20s PING 与 server.ts 的 fetch_resume_from_browser / collect_jobs_from_browser 工具",
+        "wired": "server.ts 两个新工具调用 bridge.requestFromClient，service-worker 处理 RPC_FETCH_RESUME / RPC_COLLECT_JOBS 回传 RPC_RESULT",
+        "effect": "manifest 含 alarms 权限，WS 客户端发 PING 真实收到 PONG，通过 Stdio MCP 调 fetch_resume_from_browser 与 collect_jobs_from_browser 后简历脱敏写入 profile.json 且岗位写入 jobs.json"
+      },
+      "checks": [
+        { "kind": "symbol_has_caller", "symbol": "requestFromClient" },
+        { "kind": "string_referenced", "text": "fetch_resume_from_browser" },
+        { "kind": "command", "run": "node scripts/verify-e2e.mjs --only=R7", "expect_exit": 0 }
+      ]
+    }
+  ]
+}
